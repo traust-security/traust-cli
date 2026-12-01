@@ -10,7 +10,7 @@ require (
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/charmbracelet/x/ansi v0.11.10
 	github.com/spf13/cobra v1.10.2
-	github.com/traust-security/traust-sdk/go v0.22.1-0.20261118031200-339b28a4e176
+	github.com/traust-security/traust-sdk/go v0.22.1-0.20261129144028-9c7101c51915
 	golang.org/x/term v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
 )
