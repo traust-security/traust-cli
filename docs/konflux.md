@@ -27,9 +27,17 @@ Both images follow the standard Konflux build → release flow:
 | `<X.Y.Z>` | release pipelines, from `org.opencontainers.image.version` | stamped from `version.args` — cannot disagree with `--version` |
 | `latest` | release pipelines | **rewritten every release — pin digests** |
 
-Konflux releases copy images via `cosign copy` (`push-snapshot`), so each
-destination receives the same manifest digest along with Konflux's cosign
-signatures, SLSA provenance attestations, and SBOMs.
+Konflux's `push-to-external-registry` release pipeline copies each image via
+`push-snapshot` (`skopeo copy --all` followed by
+`cosign copy --only att,sbom`), so the `quay.io/traust-security` mirror
+receives the same manifest digest along with SLSA provenance attestations and
+SBOMs. `push-snapshot` does **not** copy build-time tenant cosign signatures
+(`.sig`), and `push-to-external-registry` leaves `copyBundleMigrations` at its
+default (`"false"`), so extra OCI referrer attachments are not copied either.
+Cosign signatures on the mirror are only present if the cluster enables
+`sign-image-cosign-keyless` (`enableKeylessSigning: "true"` in
+`konflux-info/cluster-config`); build-time tenant signatures live on the
+tenant build repo (`quay.io/redhat-user-workloads/...`).
 
 The slim artifact contains exactly one thing at a fixed path: `/traust-cli`, a
 statically linked (`CGO_ENABLED=0`) binary set as `ENTRYPOINT`. There is no
@@ -111,11 +119,19 @@ Before the first release to `quay.io/traust-security` can succeed:
 The Konflux `ReleasePlan`/`ReleasePlanAdmission` mirrors **forward releases
 only**: for each Snapshot released after onboarding, `push-snapshot` publishes
 the five tag templates (`{{ oci_version }}`, `latest`, `{{ git_sha }}`,
-`{{ git_short_sha }}`, `{{ digest_sha }}`) plus cosign signatures,
-attestations, and SBOMs. Pre-existing tags in `quay.io/redhat-services-prod`
-are not backfilled.
+`{{ git_short_sha }}`, `{{ digest_sha }}`) plus SLSA provenance attestations
+and SBOMs (`cosign copy --only att,sbom`). Build-time tenant cosign signatures
+are not copied (mirror signatures are only added if the cluster enables
+`sign-image-cosign-keyless`), and `copyBundleMigrations` remains `"false"`.
+Pre-existing tags in `quay.io/redhat-services-prod` are not backfilled.
 
 ## Using it
+
+> **Availability:** `quay.io/traust-security/*` receives forward releases only
+> once the `traust-cli-quay-mirror` manifests in `konflux-release-data` are
+> provisioned and a release runs (tags return `manifest unknown` until then).
+> Until the first mirror release publishes, Red Hat tenant users can substitute
+> `quay.io/redhat-user-workloads/source-code-intelligence-tenant/traust/traust-cli`.
 
 Run the binary directly (the useful in-image smoke test):
 
@@ -204,9 +220,22 @@ podman build --network=none --build-arg CLI_VERSION="$(cat VERSION)" -t traust-c
 
 ## Verify a published build
 
+Verify the tenant build signature against the Konflux build repository (Tekton
+Chains signs builds there; `push-snapshot` does not copy build-time `.sig` tags
+to `quay.io/traust-security`):
+
+```bash
+build_img=quay.io/redhat-user-workloads/source-code-intelligence-tenant/traust/traust-cli@sha256:<digest>
+cosign verify "$build_img" --key <tenant public key>
+```
+
+Inspect and smoke-test the mirrored image (the manifest digest matches the
+verified build image; if the cluster enables `sign-image-cosign-keyless` via
+`enableKeylessSigning: "true"`, verify the mirror with keyless `cosign verify`
+against the cluster's Fulcio/Rekor/OIDC issuer):
+
 ```bash
 img=quay.io/traust-security/traust-cli@sha256:<digest>
-cosign verify "$img" --key <tenant public key>
 skopeo inspect "$img"
 syft "$img"                                  # Go module SBOM
 podman run --rm "$img" --version
@@ -243,7 +272,7 @@ It is built by a separate Konflux Component, `traust-cli-toolkit-plus-feeds`
 and released to both
 `quay.io/redhat-services-prod/source-code-intelligence-tenant/traust/traust-cli-toolkit-plus-feeds`
 (private) and `quay.io/traust-security/traust-cli-toolkit-plus-feeds` (public
-mirror).
+mirror, once provisioned).
 
 The same tag convention and version-stamping contract as the slim image apply.
 

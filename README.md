@@ -73,16 +73,20 @@ or grab a static binary from the [releases](https://github.com/traust-security/t
 (linux/macOS/windows, amd64/arm64, checksummed). The only other thing you
 need is an agent harness you are logged into.
 
-Konflux also publishes the same binary as a signed OCI artifact (linux/amd64,
-with an SBOM, provenance and a signature) for air-gapped and platform use:
+Konflux also builds the same binary as an OCI artifact (linux/amd64, with an
+SBOM and SLSA provenance; signed in the tenant build repo) for air-gapped and
+platform use. Once the `traust-cli-quay-mirror` release pipeline is provisioned
+and publishes its first forward release (until then, `quay.io/traust-security/*`
+returns `manifest unknown` and Red Hat tenant users can pull from
+`quay.io/redhat-user-workloads/source-code-intelligence-tenant/traust/...`):
 
 ```bash
 podman run --rm quay.io/traust-security/traust-cli:latest --version
 ```
 
 See [docs/konflux.md](docs/konflux.md) for digest pinning, extracting the
-binary out of the image, the Konflux release mirror setup, and the build and
-version contract.
+binary out of the image, signature verification scope, the Konflux release
+mirror setup, and the build and version contract.
 
 A second, **self-contained, air-gap-ready image** (`Containerfile.toolkit-plus-feeds`,
 published as `traust-cli-toolkit-plus-feeds`) bakes every runtime dependency
@@ -93,6 +97,8 @@ so `traust-cli run` works with only harness credentials injected at runtime, no
 `~/.traust` mount and no external vuln lookups:
 
 ```bash
+# Available on quay.io/traust-security once the mirror publishes its first forward release
+# (until then, use quay.io/redhat-user-workloads/source-code-intelligence-tenant/traust/traust-cli-toolkit-plus-feeds:latest)
 podman run --rm -e ANTHROPIC_API_KEY=... -v "$PWD/target:/work:ro,Z" \
   quay.io/traust-security/traust-cli-toolkit-plus-feeds:latest \
   run secure-code-audit /work
