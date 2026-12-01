@@ -5,15 +5,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
 // fakeLedger serves the read-only ledger endpoints the views call, with the
 // response shapes of the pinned traust-sdk ledger client.
-func fakeLedger(t *testing.T) *httptest.Server {
+func fakeLedger(t *testing.T, refused *atomic.Int32) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer good" {
+			refused.Add(1)
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"title":"Unauthorized","status":401}`))
@@ -42,7 +44,8 @@ func fakeLedger(t *testing.T) *httptest.Server {
 }
 
 func TestLedgerViewsRenderTheSuccessPath(t *testing.T) {
-	srv := fakeLedger(t)
+	var refused atomic.Int32
+	srv := fakeLedger(t, &refused)
 	v := NewLedgerViews(srv.URL, "good")
 	ctx := context.Background()
 
@@ -77,12 +80,27 @@ func TestLedgerViewsRenderTheSuccessPath(t *testing.T) {
 	if layers != "1 layers\n  layer-a" {
 		t.Errorf("Layers = %q", layers)
 	}
+	if n := refused.Load(); n != 0 {
+		t.Errorf("good token refused %d times", n)
+	}
 }
 
 func TestLedgerViewsFailClosedOnARefusedToken(t *testing.T) {
-	srv := fakeLedger(t)
+	var refused atomic.Int32
+	srv := fakeLedger(t, &refused)
 	v := NewLedgerViews(srv.URL, "bad")
-	if out, err := v.Whoami(context.Background()); err == nil {
+	out, err := v.Whoami(context.Background())
+	if err == nil {
 		t.Fatalf("Whoami with a refused token returned %q, want an error", out)
+	}
+	// The failure must be the server's refusal, not a connection or decode error.
+	if n := refused.Load(); n != 1 {
+		t.Fatalf("server refused %d requests, want exactly 1", n)
+	}
+	if !strings.Contains(err.Error(), "401") {
+		t.Errorf("error %q does not carry the 401 status", err)
+	}
+	if out != "" {
+		t.Errorf("refused Whoami rendered output %q", out)
 	}
 }
