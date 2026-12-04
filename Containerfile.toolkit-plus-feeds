@@ -22,7 +22,7 @@
 # The static Go binary, identical to Containerfile's build stage: CGO off,
 # -buildvcs=false (no .git in the build context), version stamped from
 # version.args via the Konflux build-args-file param.
-FROM registry.access.redhat.com/ubi9/go-toolset:1.27.3-1795320499@sha256:23c7cb17e9c53a65f9ab01f2edf1a4e07c9a9dc2258ed63d69e06925e7cea381 AS build
+FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1796287627@sha256:831fdebca4c476fd1346372cb956d3080f9b6f438100c49f88088791dd3f5b92 AS build
 
 USER 0
 
