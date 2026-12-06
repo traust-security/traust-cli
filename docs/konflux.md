@@ -305,8 +305,9 @@ pre-scan needs instead of calling out:
   npm, Go, Maven, RubyGems, crates.io, Packagist, NuGet) with
   `--download-offline-databases`. The databases (~290 MB) land in
   `OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/opt/traust/.traust/osv-db` and travel
-  into the runtime image, and `feeds.yaml`'s osv source is flipped to
-  `access: air-gapped` so the engine runs `osv-scanner --offline` against them
+  into the runtime image, and `traust.yaml`'s `feeds.osv_access` (or legacy
+  `feeds.yaml`'s osv `access`) is flipped to `air-gapped` so the engine runs
+  `osv-scanner --offline` against them
   (docs/setup.md "Air-gapped OSV scanning"). Offline OSV coverage is narrower
   than the API (no Go stdlib advisories — govulncheck, which carries its own DB,
   covers Go); refresh the feeds by rebuilding.
@@ -408,7 +409,7 @@ deliberately does not bake:
 - **Harness credentials** — injected at runtime (env or mounted login).
 
 The scanner toolchain reports green, including the osv-scanner offline DB (baked;
-`feeds.yaml` is air-gapped).
+`traust.yaml` sets `feeds.osv_access: air-gapped`).
 
 ### When it fails (toolkit-plus-feeds image)
 

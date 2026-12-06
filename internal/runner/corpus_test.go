@@ -93,3 +93,32 @@ func TestRegisterCorpusTreesSkipsExistingAndForeign(t *testing.T) {
 		t.Errorf("non-findings artifact registered a tree: %v", registered)
 	}
 }
+
+// TestRegisterCorpusTreesNoOpWithTraustYAML verifies v0.44+ config homes with
+// traust.yaml do not modify any stale legacy corpus-config.yaml (retired in
+// traust v0.44).
+func TestRegisterCorpusTreesNoOpWithTraustYAML(t *testing.T) {
+	ws := t.TempDir()
+	state := bootstrap.DefaultState(ws)
+	os.MkdirAll(state.TraustRepo(), 0o755)
+	os.MkdirAll(state.ConfigHome, 0o755)
+
+	ar := filepath.Join(ws, "analysis-results")
+	os.WriteFile(filepath.Join(state.ConfigHome, "traust.yaml"),
+		[]byte("locations:\n  analysis_results: "+ar+"\n"), 0o644)
+	corpusPath := filepath.Join(state.ConfigHome, "corpus-config.yaml")
+	os.WriteFile(corpusPath, []byte("trees: {}\n"), 0o644)
+
+	findings := filepath.Join(ar, "findings", "example", "demo")
+	os.MkdirAll(findings, 0o755)
+	artifact := filepath.Join(findings, "demo-security-audit.json")
+	os.WriteFile(artifact, []byte(`{}`), 0o644)
+
+	if registered := registerCorpusTrees(state, []Artifact{{Path: artifact, Kind: "report"}}); len(registered) != 0 {
+		t.Fatalf("registered = %v, want empty when traust.yaml is present", registered)
+	}
+	data, _ := os.ReadFile(corpusPath)
+	if string(data) != "trees: {}\n" {
+		t.Fatalf("legacy corpus-config.yaml modified despite traust.yaml: %s", string(data))
+	}
+}
