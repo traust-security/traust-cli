@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -137,22 +138,26 @@ func analysisResultsDirs(state *bootstrap.State) []string {
 }
 
 // locationsAnalysisResults reads the analysis_results value from a config
-// home's traust.yaml (locations.analysis_results) or legacy locations.yaml
-// ("" when unset or unreadable).
+// home's traust.yaml (locations.analysis_results) when traust.yaml exists, or
+// from legacy locations.yaml in a legacy-only config home ("" when unset or
+// unreadable).
 func locationsAnalysisResults(configHome string) string {
-	if data, err := os.ReadFile(filepath.Join(configHome, "traust.yaml")); err == nil {
+	data, err := os.ReadFile(filepath.Join(configHome, "traust.yaml"))
+	if err == nil {
 		var cfg struct {
 			Locations struct {
 				AnalysisResults string `yaml:"analysis_results"`
 			} `yaml:"locations"`
 		}
-		if err := yaml.Unmarshal(data, &cfg); err == nil {
-			if v := strings.TrimSpace(cfg.Locations.AnalysisResults); v != "" {
-				return v
-			}
+		if err := yaml.Unmarshal(data, &cfg); err != nil {
+			return ""
 		}
+		return strings.TrimSpace(cfg.Locations.AnalysisResults)
 	}
-	data, err := os.ReadFile(filepath.Join(configHome, "locations.yaml"))
+	if !errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	data, err = os.ReadFile(filepath.Join(configHome, "locations.yaml"))
 	if err != nil {
 		return ""
 	}

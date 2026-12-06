@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -293,69 +294,77 @@ func configHomePopulated(configHome string) bool {
 func ensureAnalysisResults(state *State, log LogFn) error {
 	want := filepath.Join(state.Workspace, "analysis-results")
 	traustPath := filepath.Join(state.ConfigHome, "traust.yaml")
-	if data, err := os.ReadFile(traustPath); err == nil {
+	data, err := os.ReadFile(traustPath)
+	if err == nil {
 		return ensureTraustYAMLAnalysisResults(traustPath, data, want, log)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return ensureLegacyLocationsAnalysisResults(filepath.Join(state.ConfigHome, "locations.yaml"), want, log)
 }
 
 func ensureTraustYAMLAnalysisResults(path string, data []byte, want string, log LogFn) error {
-	var cfg struct {
-		Locations struct {
-			AnalysisResults string `yaml:"analysis_results"`
-		} `yaml:"locations"`
-	}
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
-	if strings.TrimSpace(cfg.Locations.AnalysisResults) != "" {
-		return nil // user-configured; leave it alone
-	}
 
-	lines := strings.Split(string(data), "\n")
-	locIdx := -1
-	for i, line := range lines {
-		if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
-			trimmed := strings.TrimSpace(line)
-			if trimmed == "locations:" || strings.HasPrefix(trimmed, "locations: ") || strings.HasPrefix(trimmed, "locations:#") {
-				locIdx = i
-				break
-			}
+	var out []byte
+	if doc.Kind == 0 || len(doc.Content) == 0 || (doc.Content[0].Kind == yaml.ScalarNode && doc.Content[0].Tag == "!!null") {
+		// Empty or comment-only file: append a valid locations block while
+		// preserving all existing comments verbatim.
+		scalar, err := encodeYAMLScalar(want)
+		if err != nil {
+			return err
 		}
-	}
-
-	var out string
-	if locIdx >= 0 {
-		updated := false
-		for i := locIdx + 1; i < len(lines); i++ {
-			line := lines[i]
-			trimmed := strings.TrimSpace(line)
-			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-				continue
-			}
-			if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
-				break
-			}
-			if strings.HasPrefix(trimmed, "analysis_results:") {
-				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
-				lines[i] = indent + "analysis_results: " + want
-				updated = true
-				break
-			}
-		}
-		if !updated {
-			lines = append(lines[:locIdx+1], append([]string{"  analysis_results: " + want}, lines[locIdx+1:]...)...)
-		}
-		out = strings.Join(lines, "\n")
-	} else {
 		content := string(data)
 		if len(content) > 0 && !strings.HasSuffix(content, "\n") {
 			content += "\n"
 		}
-		out = content + "\nlocations:\n  analysis_results: " + want + "\n"
+		out = []byte(content + "\nlocations:\n  analysis_results: " + scalar + "\n")
+	} else {
+		root := doc.Content[0]
+		if root.Kind != yaml.MappingNode {
+			return fmt.Errorf("parse %s: expected YAML mapping at root", path)
+		}
+		changed, err := setLocationsAnalysisResults(root, want)
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", path, err)
+		}
+		if !changed {
+			return nil // user-configured; leave it alone
+		}
+		var buf bytes.Buffer
+		enc := yaml.NewEncoder(&buf)
+		enc.SetIndent(2)
+		if err := enc.Encode(&doc); err != nil {
+			return fmt.Errorf("encode %s: %w", path, err)
+		}
+		if err := enc.Close(); err != nil {
+			return fmt.Errorf("encode %s: %w", path, err)
+		}
+		out = buf.Bytes()
 	}
 
-	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+	var verify struct {
+		Locations struct {
+			AnalysisResults string `yaml:"analysis_results"`
+		} `yaml:"locations"`
+	}
+	if err := yaml.Unmarshal(out, &verify); err != nil {
+		return fmt.Errorf("validate updated %s: %w", path, err)
+	}
+	if verify.Locations.AnalysisResults != want {
+		return fmt.Errorf("validate updated %s: locations.analysis_results = %q, want %q", path, verify.Locations.AnalysisResults, want)
+	}
+
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, out, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.MkdirAll(want, 0o755); err != nil {
@@ -365,8 +374,72 @@ func ensureTraustYAMLAnalysisResults(path string, data []byte, want string, log 
 	return nil
 }
 
+// setLocationsAnalysisResults sets direct key locations.analysis_results on
+// root when unset. Returns changed=false when a non-empty value already exists.
+func setLocationsAnalysisResults(root *yaml.Node, want string) (bool, error) {
+	var locNode *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Kind == yaml.ScalarNode && root.Content[i].Value == "locations" {
+			locNode = root.Content[i+1]
+			break
+		}
+	}
+	if locNode == nil {
+		root.Content = append(root.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "locations"},
+			&yaml.Node{
+				Kind: yaml.MappingNode,
+				Content: []*yaml.Node{
+					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "analysis_results"},
+					{Kind: yaml.ScalarNode, Tag: "!!str", Value: want},
+				},
+			},
+		)
+		return true, nil
+	}
+	if locNode.Kind == yaml.ScalarNode && locNode.Tag == "!!null" {
+		locNode.Kind = yaml.MappingNode
+		locNode.Tag = ""
+		locNode.Value = ""
+		locNode.Style = 0
+	}
+	if locNode.Kind != yaml.MappingNode {
+		return false, fmt.Errorf("locations must be a mapping")
+	}
+	// Clear flow style (e.g. `locations: {}`) so inserting a child emits valid
+	// block YAML.
+	locNode.Style = 0
+	for j := 0; j+1 < len(locNode.Content); j += 2 {
+		if locNode.Content[j].Kind == yaml.ScalarNode && locNode.Content[j].Value == "analysis_results" {
+			val := locNode.Content[j+1]
+			if val.Kind == yaml.ScalarNode && val.Tag != "!!null" && strings.TrimSpace(val.Value) != "" {
+				return false, nil
+			}
+			locNode.Content[j+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: want}
+			return true, nil
+		}
+	}
+	locNode.Content = append(locNode.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "analysis_results"},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: want},
+	)
+	return true, nil
+}
+
+func encodeYAMLScalar(v string) (string, error) {
+	b, err := yaml.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(b), "\n"), nil
+}
+
 func ensureLegacyLocationsAnalysisResults(path, want string, log LogFn) error {
 	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	scalar, err := encodeYAMLScalar(want)
 	if err != nil {
 		return err
 	}
@@ -384,7 +457,7 @@ func ensureLegacyLocationsAnalysisResults(path, want string, log LogFn) error {
 		if val != "" {
 			return nil // user-configured; leave it alone
 		}
-		lines[i] = "analysis_results: " + want
+		lines[i] = "analysis_results: " + scalar
 		out := strings.Join(lines, "\n")
 		if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
 			return err

@@ -60,17 +60,9 @@ func Doctor(ctx context.Context, state *State, log LogFn) (*DoctorReport, error)
 	add("venv", true, state.VenvPython())
 
 	// Engine importable: v0.44+ ships traust_core; legacy <=v0.43 shipped traust_engine.
-	imp := exec.CommandContext(ctx, state.VenvPython(), "-c",
-		"import importlib, traust.cli, traust_contracts\n"+
-			"for mod in ('traust_core', 'traust_engine'):\n"+
-			"    try:\n"+
-			"        importlib.import_module(mod)\n"+
-			"        print(mod)\n"+
-			"        break\n"+
-			"    except ImportError:\n"+
-			"        pass\n"+
-			"else:\n"+
-			"    raise ImportError('neither traust_core nor traust_engine is importable')\n")
+	// Use find_spec so a broken traust_core import fails loudly instead of
+	// falling back to a stale traust_engine in the same environment.
+	imp := exec.CommandContext(ctx, state.VenvPython(), "-c", engineImportProbe)
 	imp.Dir = repo
 	imp.Env = state.ChildEnv()
 	if out, err := imp.CombinedOutput(); err != nil {
@@ -109,3 +101,14 @@ func tail(s string, lines int) string {
 	}
 	return strings.Join(all[len(all)-lines:], "\n")
 }
+
+const engineImportProbe = `import importlib, importlib.util, traust.cli, traust_contracts
+if importlib.util.find_spec('traust_core') is not None:
+    mod = 'traust_core'
+elif importlib.util.find_spec('traust_engine') is not None:
+    mod = 'traust_engine'
+else:
+    raise ImportError('neither traust_core nor traust_engine is installed')
+importlib.import_module(mod)
+print(mod)
+`
