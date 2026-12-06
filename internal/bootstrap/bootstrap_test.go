@@ -274,3 +274,35 @@ func TestEnsureAnalysisResultsTraustYAMLSpecialPathChars(t *testing.T) {
 		t.Fatalf("analysis-results dir not created at %s", want)
 	}
 }
+
+func TestEnsureAnalysisResultsTraustYAMLTempSymlinkSafe(t *testing.T) {
+	ws := t.TempDir()
+	state := DefaultState(ws)
+	if err := os.MkdirAll(state.ConfigHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(state.ConfigHome, "traust.yaml")
+	if err := os.WriteFile(cfgPath, []byte("feeds:\n  osv_access: api\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outside := filepath.Join(t.TempDir(), "victim.txt")
+	if err := os.WriteFile(outside, []byte("keep-me\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, cfgPath+".tmp"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ensureAnalysisResults(state, func(string, ...any) {}); err != nil {
+		t.Fatalf("ensureAnalysisResults failed: %v", err)
+	}
+
+	victimData, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(victimData) != "keep-me\n" {
+		t.Fatalf("symlink target was overwritten: %q", string(victimData))
+	}
+}

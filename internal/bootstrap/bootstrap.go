@@ -359,12 +359,7 @@ func ensureTraustYAMLAnalysisResults(path string, data []byte, want string, log 
 		return fmt.Errorf("validate updated %s: locations.analysis_results = %q, want %q", path, verify.Locations.AnalysisResults, want)
 	}
 
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeFileAtomic(path, out); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(want, 0o755); err != nil {
@@ -459,7 +454,7 @@ func ensureLegacyLocationsAnalysisResults(path, want string, log LogFn) error {
 		}
 		lines[i] = "analysis_results: " + scalar
 		out := strings.Join(lines, "\n")
-		if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+		if err := writeFileAtomic(path, []byte(out)); err != nil {
 			return err
 		}
 		if err := os.MkdirAll(want, 0o755); err != nil {
@@ -468,6 +463,43 @@ func ensureLegacyLocationsAnalysisResults(path, want string, log LogFn) error {
 		log("analysis_results anchored at %s (locations.yaml was empty)", want)
 		return nil
 	}
+	return nil
+}
+
+// writeFileAtomic writes data to a uniquely named exclusive temp file in
+// path's directory and renames it into place so a pre-placed symlink at a
+// predictable temp name can never redirect the write.
+func writeFileAtomic(path string, data []byte) error {
+	mode := os.FileMode(0o644)
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		mode = fi.Mode().Perm()
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 
