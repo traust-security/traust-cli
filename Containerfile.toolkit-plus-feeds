@@ -104,8 +104,8 @@ RUN curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${OSV_S
 # OSV, so dependency pre-scans need no OSV API. osv-scanner only downloads the
 # ecosystems it sees, so we scan a stub with one lockfile per major ecosystem
 # (docs/setup.md "Air-gapped OSV scanning"). The databases land in
-# OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY (inside the workspace) and `feeds.yaml`
-# is flipped to access: air-gapped so the engine runs osv-scanner --offline.
+# OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY (inside the workspace) and `traust.yaml`
+# (or legacy `feeds.yaml`) is flipped to air-gapped so osv-scanner runs offline.
 RUN <<'SCRIPT'
 set -eu
 stub=/tmp/osv-stub
@@ -129,10 +129,19 @@ for eco in Go Maven NuGet Packagist PyPI RubyGems crates.io npm; do
     test -s "$db" || { echo "osv offline DB missing or empty for ${eco} (${db})" >&2; exit 1; }
 done
 # Flip the osv source to air-gapped so the engine runs osv-scanner --offline
-# against the baked DB instead of the OSV API.
-sed -i '/^  osv:/a\    access: air-gapped' /opt/traust/.traust/config/feeds.yaml
-grep -q 'access: air-gapped' /opt/traust/.traust/config/feeds.yaml \
-    || { echo "failed to set osv access: air-gapped in feeds.yaml" >&2; exit 1; }
+# against the baked DB instead of the OSV API. traust v0.44+ consolidates
+# config into traust.yaml (feeds.osv_access); <=v0.43 uses feeds.yaml.
+if [ -f /opt/traust/.traust/config/traust.yaml ]; then
+    sed -i -E 's/^([[:space:]]*osv_access:[[:space:]]*)api([[:space:]]|#|$)/\1air-gapped\2/' \
+        /opt/traust/.traust/config/traust.yaml
+    grep -Eq '^[[:space:]]*osv_access:[[:space:]]*air-gapped([[:space:]]|#|$)' \
+        /opt/traust/.traust/config/traust.yaml \
+        || { echo "failed to set feeds.osv_access: air-gapped in traust.yaml" >&2; exit 1; }
+else
+    sed -i '/^  osv:/a\    access: air-gapped' /opt/traust/.traust/config/feeds.yaml
+    grep -q 'access: air-gapped' /opt/traust/.traust/config/feeds.yaml \
+        || { echo "failed to set osv access: air-gapped in feeds.yaml" >&2; exit 1; }
+fi
 rm -rf "$stub"
 SCRIPT
 

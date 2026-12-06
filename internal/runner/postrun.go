@@ -137,8 +137,21 @@ func analysisResultsDirs(state *bootstrap.State) []string {
 }
 
 // locationsAnalysisResults reads the analysis_results value from a config
-// home's locations.yaml ("" when unset or unreadable).
+// home's traust.yaml (locations.analysis_results) or legacy locations.yaml
+// ("" when unset or unreadable).
 func locationsAnalysisResults(configHome string) string {
+	if data, err := os.ReadFile(filepath.Join(configHome, "traust.yaml")); err == nil {
+		var cfg struct {
+			Locations struct {
+				AnalysisResults string `yaml:"analysis_results"`
+			} `yaml:"locations"`
+		}
+		if err := yaml.Unmarshal(data, &cfg); err == nil {
+			if v := strings.TrimSpace(cfg.Locations.AnalysisResults); v != "" {
+				return v
+			}
+		}
+	}
 	data, err := os.ReadFile(filepath.Join(configHome, "locations.yaml"))
 	if err != nil {
 		return ""

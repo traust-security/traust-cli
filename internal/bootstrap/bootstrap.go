@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // DefaultForge is the public traust repository.
@@ -129,7 +131,7 @@ func Init(ctx context.Context, opts InitOptions, log LogFn) (*State, error) {
 	}
 
 	// 4. TRAUST_CONFIG_HOME from the shipped templates, via install_traust.
-	if _, statErr := os.Stat(filepath.Join(state.ConfigHome, "corpus-config.yaml")); statErr == nil {
+	if configHomePopulated(state.ConfigHome) {
 		log("config home %s already populated — keeping existing files", state.ConfigHome)
 	} else {
 		log("creating TRAUST_CONFIG_HOME at %s from the shipped templates", state.ConfigHome)
@@ -148,11 +150,12 @@ func Init(ctx context.Context, opts InitOptions, log LogFn) (*State, error) {
 
 	// 4b. Anchor analysis_results inside the managed workspace (set only
 	// when empty): campaign-layout skills resolve their output root through
-	// locations.yaml, and an empty value sends the agent hunting for any
-	// analysis-results checkout it can find. A self-contained workspace
-	// keeps every artifact inside it — and inside artifact discovery.
+	// traust.yaml (locations.analysis_results) or legacy locations.yaml, and
+	// an empty value sends the agent hunting for any analysis-results
+	// checkout it can find. A self-contained workspace keeps every artifact
+	// inside it — and inside artifact discovery.
 	if err := ensureAnalysisResults(state, log); err != nil {
-		log("warning: could not set analysis_results in locations.yaml: %v", err)
+		log("warning: could not set analysis_results: %v", err)
 	}
 
 	// 5. Scanner toolchain profile: secure-code-audit by default — it
@@ -272,17 +275,101 @@ func versionLess(a, b string) bool {
 	return len(pa) < len(pb)
 }
 
-// ensureAnalysisResults sets locations.yaml's analysis_results to the
-// workspace's analysis-results directory when (and only when) it is empty:
-// user-customized values are never touched. The line-oriented edit mirrors
-// the template's simple "key: value" shape.
+// configHomePopulated reports whether TRAUST_CONFIG_HOME already holds a
+// traust config (traust.yaml on v0.44+, or legacy corpus-config.yaml).
+func configHomePopulated(configHome string) bool {
+	for _, name := range []string{"traust.yaml", "corpus-config.yaml"} {
+		if _, err := os.Stat(filepath.Join(configHome, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureAnalysisResults sets locations.analysis_results in traust.yaml (or
+// analysis_results in legacy locations.yaml) to the workspace's
+// analysis-results directory when unset. User-customized values are never
+// touched.
 func ensureAnalysisResults(state *State, log LogFn) error {
-	path := filepath.Join(state.ConfigHome, "locations.yaml")
+	want := filepath.Join(state.Workspace, "analysis-results")
+	traustPath := filepath.Join(state.ConfigHome, "traust.yaml")
+	if data, err := os.ReadFile(traustPath); err == nil {
+		return ensureTraustYAMLAnalysisResults(traustPath, data, want, log)
+	}
+	return ensureLegacyLocationsAnalysisResults(filepath.Join(state.ConfigHome, "locations.yaml"), want, log)
+}
+
+func ensureTraustYAMLAnalysisResults(path string, data []byte, want string, log LogFn) error {
+	var cfg struct {
+		Locations struct {
+			AnalysisResults string `yaml:"analysis_results"`
+		} `yaml:"locations"`
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	if strings.TrimSpace(cfg.Locations.AnalysisResults) != "" {
+		return nil // user-configured; leave it alone
+	}
+
+	lines := strings.Split(string(data), "\n")
+	locIdx := -1
+	for i, line := range lines {
+		if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "locations:" || strings.HasPrefix(trimmed, "locations: ") || strings.HasPrefix(trimmed, "locations:#") {
+				locIdx = i
+				break
+			}
+		}
+	}
+
+	var out string
+	if locIdx >= 0 {
+		updated := false
+		for i := locIdx + 1; i < len(lines); i++ {
+			line := lines[i]
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+				break
+			}
+			if strings.HasPrefix(trimmed, "analysis_results:") {
+				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+				lines[i] = indent + "analysis_results: " + want
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			lines = append(lines[:locIdx+1], append([]string{"  analysis_results: " + want}, lines[locIdx+1:]...)...)
+		}
+		out = strings.Join(lines, "\n")
+	} else {
+		content := string(data)
+		if len(content) > 0 && !strings.HasSuffix(content, "\n") {
+			content += "\n"
+		}
+		out = content + "\nlocations:\n  analysis_results: " + want + "\n"
+	}
+
+	if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(want, 0o755); err != nil {
+		return err
+	}
+	log("analysis_results anchored at %s (traust.yaml was unset)", want)
+	return nil
+}
+
+func ensureLegacyLocationsAnalysisResults(path, want string, log LogFn) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	want := filepath.Join(state.Workspace, "analysis-results")
 	lines := strings.Split(string(data), "\n")
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)

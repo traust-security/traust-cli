@@ -59,14 +59,25 @@ func Doctor(ctx context.Context, state *State, log LogFn) (*DoctorReport, error)
 	}
 	add("venv", true, state.VenvPython())
 
-	// Engine importable.
-	imp := exec.CommandContext(ctx, state.VenvPython(), "-c", "import traust.cli, traust_engine, traust_contracts")
+	// Engine importable: v0.44+ ships traust_core; legacy <=v0.43 shipped traust_engine.
+	imp := exec.CommandContext(ctx, state.VenvPython(), "-c",
+		"import importlib, traust.cli, traust_contracts\n"+
+			"for mod in ('traust_core', 'traust_engine'):\n"+
+			"    try:\n"+
+			"        importlib.import_module(mod)\n"+
+			"        print(mod)\n"+
+			"        break\n"+
+			"    except ImportError:\n"+
+			"        pass\n"+
+			"else:\n"+
+			"    raise ImportError('neither traust_core nor traust_engine is importable')\n")
 	imp.Dir = repo
 	imp.Env = state.ChildEnv()
 	if out, err := imp.CombinedOutput(); err != nil {
 		add("engine-import", false, strings.TrimSpace(string(out)))
 	} else {
-		add("engine-import", true, "traust.cli + traust_engine + traust_contracts import cleanly")
+		mod := strings.TrimSpace(string(out))
+		add("engine-import", true, fmt.Sprintf("traust.cli + %s + traust_contracts import cleanly", mod))
 	}
 
 	// install_traust --doctor (deployment config, resolver, toolchain).

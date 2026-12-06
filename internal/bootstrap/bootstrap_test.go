@@ -1,0 +1,161 @@
+package bootstrap
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+func TestConfigHomePopulated(t *testing.T) {
+	dir := t.TempDir()
+	if configHomePopulated(dir) {
+		t.Fatal("empty dir reported populated")
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "traust.yaml"), []byte("feeds:\n  osv_access: api\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !configHomePopulated(dir) {
+		t.Fatal("dir with traust.yaml reported unpopulated")
+	}
+
+	legacy := t.TempDir()
+	if err := os.WriteFile(filepath.Join(legacy, "corpus-config.yaml"), []byte("trees: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !configHomePopulated(legacy) {
+		t.Fatal("dir with legacy corpus-config.yaml reported unpopulated")
+	}
+}
+
+func TestEnsureAnalysisResultsTraustYAMLTemplate(t *testing.T) {
+	ws := t.TempDir()
+	state := DefaultState(ws)
+	if err := os.MkdirAll(state.ConfigHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Matches traust v0.44.0 config/traust.example.yaml: locations block is commented out.
+	tpl := "# locations:\n#   analysis_results: /srv/traust/analysis-results\n\nfeeds:\n  osv_access: api\n"
+	cfgPath := filepath.Join(state.ConfigHome, "traust.yaml")
+	if err := os.WriteFile(cfgPath, []byte(tpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ensureAnalysisResults(state, func(string, ...any) {}); err != nil {
+		t.Fatalf("ensureAnalysisResults failed: %v", err)
+	}
+
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Feeds struct {
+			OSVAccess string `yaml:"osv_access"`
+		} `yaml:"feeds"`
+		Locations struct {
+			AnalysisResults string `yaml:"analysis_results"`
+		} `yaml:"locations"`
+	}
+	if err := yaml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("updated traust.yaml invalid YAML: %v\n%s", err, string(data))
+	}
+	want := filepath.Join(ws, "analysis-results")
+	if parsed.Locations.AnalysisResults != want {
+		t.Fatalf("locations.analysis_results = %q, want %q", parsed.Locations.AnalysisResults, want)
+	}
+	if parsed.Feeds.OSVAccess != "api" {
+		t.Fatalf("feeds.osv_access = %q, want api", parsed.Feeds.OSVAccess)
+	}
+	if fi, err := os.Stat(want); err != nil || !fi.IsDir() {
+		t.Fatalf("analysis-results dir not created at %s", want)
+	}
+}
+
+func TestEnsureAnalysisResultsTraustYAMLExistingLocationsBlock(t *testing.T) {
+	ws := t.TempDir()
+	state := DefaultState(ws)
+	if err := os.MkdirAll(state.ConfigHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(state.ConfigHome, "traust.yaml")
+	initial := "locations:\n  workspace: /tmp/ws\nfeeds:\n  osv_access: api\n"
+	if err := os.WriteFile(cfgPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ensureAnalysisResults(state, func(string, ...any) {}); err != nil {
+		t.Fatalf("ensureAnalysisResults failed: %v", err)
+	}
+
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Locations struct {
+			Workspace       string `yaml:"workspace"`
+			AnalysisResults string `yaml:"analysis_results"`
+		} `yaml:"locations"`
+	}
+	if err := yaml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("invalid YAML: %v\n%s", err, string(data))
+	}
+	want := filepath.Join(ws, "analysis-results")
+	if parsed.Locations.AnalysisResults != want || parsed.Locations.Workspace != "/tmp/ws" {
+		t.Fatalf("parsed locations = %+v, want workspace=/tmp/ws analysis_results=%s", parsed.Locations, want)
+	}
+}
+
+func TestEnsureAnalysisResultsTraustYAMLPreservesCustom(t *testing.T) {
+	ws := t.TempDir()
+	state := DefaultState(ws)
+	if err := os.MkdirAll(state.ConfigHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(state.ConfigHome, "traust.yaml")
+	initial := "locations:\n  analysis_results: /custom/results\n"
+	if err := os.WriteFile(cfgPath, []byte(initial), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ensureAnalysisResults(state, func(string, ...any) {}); err != nil {
+		t.Fatalf("ensureAnalysisResults failed: %v", err)
+	}
+
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != initial {
+		t.Fatalf("custom traust.yaml modified:\ngot:  %q\nwant: %q", string(data), initial)
+	}
+}
+
+func TestEnsureAnalysisResultsLegacyLocationsYAML(t *testing.T) {
+	ws := t.TempDir()
+	state := DefaultState(ws)
+	if err := os.MkdirAll(state.ConfigHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	locPath := filepath.Join(state.ConfigHome, "locations.yaml")
+	if err := os.WriteFile(locPath, []byte("analysis_results: \"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ensureAnalysisResults(state, func(string, ...any) {}); err != nil {
+		t.Fatalf("ensureAnalysisResults failed: %v", err)
+	}
+
+	data, err := os.ReadFile(locPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "analysis_results: " + filepath.Join(ws, "analysis-results")
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("locations.yaml = %q, want substring %q", string(data), want)
+	}
+}
