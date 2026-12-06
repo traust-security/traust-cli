@@ -306,3 +306,36 @@ func TestEnsureAnalysisResultsTraustYAMLTempSymlinkSafe(t *testing.T) {
 		t.Fatalf("symlink target was overwritten: %q", string(victimData))
 	}
 }
+
+func TestEnsureAnalysisResultsRefusesSymlinkedConfig(t *testing.T) {
+	for _, name := range []string{"traust.yaml", "locations.yaml"} {
+		t.Run(name, func(t *testing.T) {
+			ws := t.TempDir()
+			state := DefaultState(ws)
+			if err := os.MkdirAll(state.ConfigHome, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			secret := filepath.Join(t.TempDir(), "private.yaml")
+			body := "feeds:\n  osv_access: api\nanalysis_results: \"\"\n"
+			if err := os.WriteFile(secret, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfgPath := filepath.Join(state.ConfigHome, name)
+			if err := os.Symlink(secret, cfgPath); err != nil {
+				t.Fatal(err)
+			}
+
+			err := ensureAnalysisResults(state, func(string, ...any) {})
+			if err == nil {
+				t.Fatalf("expected error for symlinked %s, got nil", name)
+			}
+			fi, statErr := os.Lstat(cfgPath)
+			if statErr != nil {
+				t.Fatal(statErr)
+			}
+			if fi.Mode()&os.ModeSymlink == 0 {
+				t.Fatalf("symlink %s was replaced with mode %v", name, fi.Mode())
+			}
+		})
+	}
+}

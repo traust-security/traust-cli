@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -294,9 +295,9 @@ func configHomePopulated(configHome string) bool {
 func ensureAnalysisResults(state *State, log LogFn) error {
 	want := filepath.Join(state.Workspace, "analysis-results")
 	traustPath := filepath.Join(state.ConfigHome, "traust.yaml")
-	data, err := os.ReadFile(traustPath)
+	data, mode, err := readRegularConfig(traustPath)
 	if err == nil {
-		return ensureTraustYAMLAnalysisResults(traustPath, data, want, log)
+		return ensureTraustYAMLAnalysisResults(traustPath, data, mode, want, log)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -304,7 +305,27 @@ func ensureAnalysisResults(state *State, log LogFn) error {
 	return ensureLegacyLocationsAnalysisResults(filepath.Join(state.ConfigHome, "locations.yaml"), want, log)
 }
 
-func ensureTraustYAMLAnalysisResults(path string, data []byte, want string, log LogFn) error {
+func readRegularConfig(path string) ([]byte, os.FileMode, error) {
+	f, err := openRegularNoFollow(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("refusing non-regular config %s", path)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	return data, fi.Mode().Perm(), nil
+}
+
+func ensureTraustYAMLAnalysisResults(path string, data []byte, mode os.FileMode, want string, log LogFn) error {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
@@ -359,7 +380,7 @@ func ensureTraustYAMLAnalysisResults(path string, data []byte, want string, log 
 		return fmt.Errorf("validate updated %s: locations.analysis_results = %q, want %q", path, verify.Locations.AnalysisResults, want)
 	}
 
-	if err := writeFileAtomic(path, out); err != nil {
+	if err := writeFileAtomic(path, out, mode); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(want, 0o755); err != nil {
@@ -430,7 +451,7 @@ func encodeYAMLScalar(v string) (string, error) {
 }
 
 func ensureLegacyLocationsAnalysisResults(path, want string, log LogFn) error {
-	data, err := os.ReadFile(path)
+	data, mode, err := readRegularConfig(path)
 	if err != nil {
 		return err
 	}
@@ -454,7 +475,7 @@ func ensureLegacyLocationsAnalysisResults(path, want string, log LogFn) error {
 		}
 		lines[i] = "analysis_results: " + scalar
 		out := strings.Join(lines, "\n")
-		if err := writeFileAtomic(path, []byte(out)); err != nil {
+		if err := writeFileAtomic(path, []byte(out), mode); err != nil {
 			return err
 		}
 		if err := os.MkdirAll(want, 0o755); err != nil {
@@ -469,11 +490,7 @@ func ensureLegacyLocationsAnalysisResults(path, want string, log LogFn) error {
 // writeFileAtomic writes data to a uniquely named exclusive temp file in
 // path's directory and renames it into place so a pre-placed symlink at a
 // predictable temp name can never redirect the write.
-func writeFileAtomic(path string, data []byte) error {
-	mode := os.FileMode(0o644)
-	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
-		mode = fi.Mode().Perm()
-	}
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
