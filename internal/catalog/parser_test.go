@@ -3,6 +3,7 @@ package catalog
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -150,6 +151,11 @@ description: Cross-release fix propagation`,
 		t.Fatal("backport-fix not found")
 	}
 	if s.Standalone == nil || s.Standalone.Role != "patch-author" || s.Standalone.MinModelClass != "mythos" {
-		t.Errorf("backport-fix profile = %+v, want role patch-author, min mythos", s.Standalone)
+		t.Fatalf("backport-fix profile = %+v, want role patch-author, min mythos", s.Standalone)
+	}
+	// traust docs/standalone-usage.md: "Amalgamator pipeline, optional podman/docker"
+	want := []string{"amalgamator pipeline", "podman/docker (optional)"}
+	if !reflect.DeepEqual(s.Standalone.Env, want) {
+		t.Errorf("backport-fix env = %q, want %q", s.Standalone.Env, want)
 	}
 }

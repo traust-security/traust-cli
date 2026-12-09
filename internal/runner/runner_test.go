@@ -551,12 +551,51 @@ func TestPreflightNoRole(t *testing.T) {
 	}
 }
 
+// roleFloorAPI answers one registry role with its floor model and refuses every other role, so a
+// preflight that asks for the wrong role (or none) cannot pass.
+type roleFloorAPI struct {
+	fakeAPI
+	role, floor string
+	asked       []string
+}
+
+func (f *roleFloorAPI) RegistryModelsResolve(_ context.Context, role string) (string, error) {
+	f.asked = append(f.asked, role)
+	if role != f.role {
+		return "", fmt.Errorf("unknown role %q", role)
+	}
+	return f.floor, nil
+}
+
+// The profile comes from the shipped standalone.yaml through catalog.Load on a tree holding a
+// backport-fix skill, as a CLI launch reads it: deleting or retyping the YAML entry fails this.
 func TestPreflightResolvesTheBackportFixRole(t *testing.T) {
-	skill := testSkill()
-	skill.Name = "backport-fix"
-	skill.Standalone = &catalog.StandaloneInfo{Role: "patch-author", MinModelClass: "mythos"}
-	pf := ResolveModel(context.Background(), &fakeAPI{resolveModel: "patch-floor"}, skill, "")
+	root := t.TempDir()
+	dir := filepath.Join(root, "harnessing", "7-remediate", "backport-fix")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	md := "---\nname: backport-fix\ndescription: Cross-release fix propagation\n---\nBackport.\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(md), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill, ok := cat.ByName("backport-fix")
+	if !ok {
+		t.Fatal("backport-fix not loaded")
+	}
+	if skill.Standalone == nil {
+		t.Fatal("backport-fix has no entry in the shipped standalone profile")
+	}
+	client := &roleFloorAPI{role: "patch-author", floor: "patch-floor"}
+	pf := ResolveModel(context.Background(), client, skill, "")
 	if pf.Role != "patch-author" || pf.Model != "patch-floor" || pf.Warning != "" {
 		t.Errorf("preflight = %+v, want the patch-author floor", pf)
+	}
+	if len(client.asked) != 1 || client.asked[0] != "patch-author" {
+		t.Errorf("registry asked for %q, want one patch-author resolution", client.asked)
 	}
 }

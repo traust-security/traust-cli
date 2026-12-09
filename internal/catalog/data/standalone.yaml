@@ -71,6 +71,7 @@ skills:
   backport-fix:
     role: patch-author
     min_model_class: mythos
+    env: [amalgamator pipeline, "podman/docker (optional)"]
   verify-remediation:
     role: verification-verdict
     min_model_class: mythos
