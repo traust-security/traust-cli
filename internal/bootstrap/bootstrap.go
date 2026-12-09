@@ -3,13 +3,17 @@ package bootstrap
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // DefaultForge is the public traust repository.
@@ -129,7 +133,7 @@ func Init(ctx context.Context, opts InitOptions, log LogFn) (*State, error) {
 	}
 
 	// 4. TRAUST_CONFIG_HOME from the shipped templates, via install_traust.
-	if _, statErr := os.Stat(filepath.Join(state.ConfigHome, "corpus-config.yaml")); statErr == nil {
+	if configHomePopulated(state.ConfigHome) {
 		log("config home %s already populated — keeping existing files", state.ConfigHome)
 	} else {
 		log("creating TRAUST_CONFIG_HOME at %s from the shipped templates", state.ConfigHome)
@@ -148,11 +152,12 @@ func Init(ctx context.Context, opts InitOptions, log LogFn) (*State, error) {
 
 	// 4b. Anchor analysis_results inside the managed workspace (set only
 	// when empty): campaign-layout skills resolve their output root through
-	// locations.yaml, and an empty value sends the agent hunting for any
-	// analysis-results checkout it can find. A self-contained workspace
-	// keeps every artifact inside it — and inside artifact discovery.
+	// traust.yaml (locations.analysis_results) or legacy locations.yaml, and
+	// an empty value sends the agent hunting for any analysis-results
+	// checkout it can find. A self-contained workspace keeps every artifact
+	// inside it — and inside artifact discovery.
 	if err := ensureAnalysisResults(state, log); err != nil {
-		log("warning: could not set analysis_results in locations.yaml: %v", err)
+		log("warning: could not set analysis_results: %v", err)
 	}
 
 	// 5. Scanner toolchain profile: secure-code-audit by default — it
@@ -272,17 +277,188 @@ func versionLess(a, b string) bool {
 	return len(pa) < len(pb)
 }
 
-// ensureAnalysisResults sets locations.yaml's analysis_results to the
-// workspace's analysis-results directory when (and only when) it is empty:
-// user-customized values are never touched. The line-oriented edit mirrors
-// the template's simple "key: value" shape.
+// configHomePopulated reports whether TRAUST_CONFIG_HOME already holds a
+// traust config (traust.yaml on v0.44+, or legacy corpus-config.yaml).
+func configHomePopulated(configHome string) bool {
+	for _, name := range []string{"traust.yaml", "corpus-config.yaml"} {
+		if _, err := os.Stat(filepath.Join(configHome, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureAnalysisResults sets locations.analysis_results in traust.yaml (or
+// analysis_results in legacy locations.yaml) to the workspace's
+// analysis-results directory when unset. User-customized values are never
+// touched.
 func ensureAnalysisResults(state *State, log LogFn) error {
-	path := filepath.Join(state.ConfigHome, "locations.yaml")
-	data, err := os.ReadFile(path)
+	want := filepath.Join(state.Workspace, "analysis-results")
+	traustPath := filepath.Join(state.ConfigHome, "traust.yaml")
+	data, mode, err := readRegularConfig(traustPath)
+	if err == nil {
+		return ensureTraustYAMLAnalysisResults(traustPath, data, mode, want, log)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return ensureLegacyLocationsAnalysisResults(filepath.Join(state.ConfigHome, "locations.yaml"), want, log)
+}
+
+func readRegularConfig(path string) ([]byte, os.FileMode, error) {
+	f, err := openRegularNoFollow(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("refusing non-regular config %s", path)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	return data, fi.Mode().Perm(), nil
+}
+
+func ensureTraustYAMLAnalysisResults(path string, data []byte, mode os.FileMode, want string, log LogFn) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+
+	var out []byte
+	if doc.Kind == 0 || len(doc.Content) == 0 || (doc.Content[0].Kind == yaml.ScalarNode && doc.Content[0].Tag == "!!null") {
+		// Empty or comment-only file: append a valid locations block while
+		// preserving all existing comments verbatim.
+		scalar, err := encodeYAMLScalar(want)
+		if err != nil {
+			return err
+		}
+		content := string(data)
+		if len(content) > 0 && !strings.HasSuffix(content, "\n") {
+			content += "\n"
+		}
+		out = []byte(content + "\nlocations:\n  analysis_results: " + scalar + "\n")
+	} else {
+		root := doc.Content[0]
+		if root.Kind != yaml.MappingNode {
+			return fmt.Errorf("parse %s: expected YAML mapping at root", path)
+		}
+		changed, err := setLocationsAnalysisResults(root, want)
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", path, err)
+		}
+		if !changed {
+			return nil // user-configured; leave it alone
+		}
+		var buf bytes.Buffer
+		enc := yaml.NewEncoder(&buf)
+		enc.SetIndent(2)
+		if err := enc.Encode(&doc); err != nil {
+			return fmt.Errorf("encode %s: %w", path, err)
+		}
+		if err := enc.Close(); err != nil {
+			return fmt.Errorf("encode %s: %w", path, err)
+		}
+		out = buf.Bytes()
+	}
+
+	var verify struct {
+		Locations struct {
+			AnalysisResults string `yaml:"analysis_results"`
+		} `yaml:"locations"`
+	}
+	if err := yaml.Unmarshal(out, &verify); err != nil {
+		return fmt.Errorf("validate updated %s: %w", path, err)
+	}
+	if verify.Locations.AnalysisResults != want {
+		return fmt.Errorf("validate updated %s: locations.analysis_results = %q, want %q", path, verify.Locations.AnalysisResults, want)
+	}
+
+	if err := writeFileAtomic(path, out, mode); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(want, 0o755); err != nil {
+		return err
+	}
+	log("analysis_results anchored at %s (traust.yaml was unset)", want)
+	return nil
+}
+
+// setLocationsAnalysisResults sets direct key locations.analysis_results on
+// root when unset. Returns changed=false when a non-empty value already exists.
+func setLocationsAnalysisResults(root *yaml.Node, want string) (bool, error) {
+	var locNode *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Kind == yaml.ScalarNode && root.Content[i].Value == "locations" {
+			locNode = root.Content[i+1]
+			break
+		}
+	}
+	if locNode == nil {
+		root.Content = append(root.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "locations"},
+			&yaml.Node{
+				Kind: yaml.MappingNode,
+				Content: []*yaml.Node{
+					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "analysis_results"},
+					{Kind: yaml.ScalarNode, Tag: "!!str", Value: want},
+				},
+			},
+		)
+		return true, nil
+	}
+	if locNode.Kind == yaml.ScalarNode && locNode.Tag == "!!null" {
+		locNode.Kind = yaml.MappingNode
+		locNode.Tag = ""
+		locNode.Value = ""
+		locNode.Style = 0
+	}
+	if locNode.Kind != yaml.MappingNode {
+		return false, fmt.Errorf("locations must be a mapping")
+	}
+	// Clear flow style (e.g. `locations: {}`) so inserting a child emits valid
+	// block YAML.
+	locNode.Style = 0
+	for j := 0; j+1 < len(locNode.Content); j += 2 {
+		if locNode.Content[j].Kind == yaml.ScalarNode && locNode.Content[j].Value == "analysis_results" {
+			val := locNode.Content[j+1]
+			if val.Kind == yaml.ScalarNode && val.Tag != "!!null" && strings.TrimSpace(val.Value) != "" {
+				return false, nil
+			}
+			locNode.Content[j+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: want}
+			return true, nil
+		}
+	}
+	locNode.Content = append(locNode.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "analysis_results"},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: want},
+	)
+	return true, nil
+}
+
+func encodeYAMLScalar(v string) (string, error) {
+	b, err := yaml.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(b), "\n"), nil
+}
+
+func ensureLegacyLocationsAnalysisResults(path, want string, log LogFn) error {
+	data, mode, err := readRegularConfig(path)
 	if err != nil {
 		return err
 	}
-	want := filepath.Join(state.Workspace, "analysis-results")
+	scalar, err := encodeYAMLScalar(want)
+	if err != nil {
+		return err
+	}
 	lines := strings.Split(string(data), "\n")
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -297,9 +473,9 @@ func ensureAnalysisResults(state *State, log LogFn) error {
 		if val != "" {
 			return nil // user-configured; leave it alone
 		}
-		lines[i] = "analysis_results: " + want
+		lines[i] = "analysis_results: " + scalar
 		out := strings.Join(lines, "\n")
-		if err := os.WriteFile(path, []byte(out), 0o644); err != nil {
+		if err := writeFileAtomic(path, []byte(out), mode); err != nil {
 			return err
 		}
 		if err := os.MkdirAll(want, 0o755); err != nil {
@@ -308,6 +484,39 @@ func ensureAnalysisResults(state *State, log LogFn) error {
 		log("analysis_results anchored at %s (locations.yaml was empty)", want)
 		return nil
 	}
+	return nil
+}
+
+// writeFileAtomic writes data to a uniquely named exclusive temp file in
+// path's directory and renames it into place so a pre-placed symlink at a
+// predictable temp name can never redirect the write.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 

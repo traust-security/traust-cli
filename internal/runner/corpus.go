@@ -60,10 +60,15 @@ func findingsTreeFor(state *bootstrap.State, path string) (string, bool) {
 	return "", false
 }
 
-// registerCorpusTree adds one tree to corpus-config.yaml. False when the
-// tree is already registered, the config is absent/unparseable (the engine's
-// own gates own that failure), or the write fails.
+// registerCorpusTree adds one tree to legacy corpus-config.yaml. No-op when
+// traust.yaml is present (traust v0.44+ retired corpus-config.yaml — "no
+// reader"), when the tree is already registered, when the config is
+// absent/unparseable (the engine's own gates own that failure), or when the
+// write fails.
 func registerCorpusTree(configHome, tree string) (bool, error) {
+	if _, err := os.Stat(filepath.Join(configHome, "traust.yaml")); err == nil {
+		return false, nil
+	}
 	path := filepath.Join(configHome, "corpus-config.yaml")
 	data, err := os.ReadFile(path)
 	if err != nil {
