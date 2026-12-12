@@ -3,6 +3,7 @@ package catalog
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -132,5 +133,29 @@ func TestStageNum(t *testing.T) {
 		if got := stageNum(name); got != want {
 			t.Errorf("stageNum(%q) = %d, want %d", name, got, want)
 		}
+	}
+}
+
+func TestBackportFixCarriesThePatchAuthorRole(t *testing.T) {
+	root := t.TempDir()
+	writeSkill(t, filepath.Join(root, "harnessing", "7-remediate", "backport-fix"),
+		`name: backport-fix
+description: Cross-release fix propagation`,
+		"Backport.")
+	cat, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ok := cat.ByName("backport-fix")
+	if !ok {
+		t.Fatal("backport-fix not found")
+	}
+	if s.Standalone == nil || s.Standalone.Role != "patch-author" || s.Standalone.MinModelClass != "mythos" {
+		t.Fatalf("backport-fix profile = %+v, want role patch-author, min mythos", s.Standalone)
+	}
+	// traust docs/standalone-usage.md: "Amalgamator pipeline, optional podman/docker"
+	want := []string{"amalgamator pipeline", "podman/docker (optional)"}
+	if !reflect.DeepEqual(s.Standalone.Env, want) {
+		t.Errorf("backport-fix env = %q, want %q", s.Standalone.Env, want)
 	}
 }
