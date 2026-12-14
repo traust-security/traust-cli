@@ -5,7 +5,7 @@
 # go-toolset is the RHEL9 builder image; its Go patch level must stay at or
 # above the go directive in go.mod (1.26.8), which is why this tag is pinned to
 # a patch release rather than the rolling 1.26 minor.
-FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1796920965@sha256:87df76b7a413e22ea68c47bf6543ad08137d8842eabfe8c35a40bd13fe59f2c2 AS build
+FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1797222830@sha256:c789b3c990cffaea55fed05bbcbb878d678d59cb3cb0c2e679c7e39430add291 AS build
 
 # The s2i base image runs as uid 1001; the build stage only has to write to its
 # own workdir and module cache, so it does not need that runtime identity.
