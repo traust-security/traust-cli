@@ -245,3 +245,28 @@ func TestMain(m *testing.M) {
 	os.Unsetenv("TRAUST_CLI_GOOSE_ARGS")
 	os.Exit(m.Run())
 }
+
+func TestVercelCommand(t *testing.T) {
+	args := argsOf(t, &Vercel{}, spec())
+	for _, want := range []string{"vercel-agent", "--mode", "json", "--model", "model-x"} {
+		if !contains(args, want) {
+			t.Errorf("vercel args missing %q: %v", want, args)
+		}
+	}
+	cmd := (&Vercel{}).Command(context.Background(), spec())
+	if cmd.Stdin == nil {
+		t.Error("vercel should take the prompt on stdin")
+	}
+	if cmd.Dir != "/harness/root" {
+		t.Errorf("cwd = %q", cmd.Dir)
+	}
+	// Full-permission mode changes nothing: all tools are always enabled.
+	unsafe := spec()
+	unsafe.UnsafeFullPermission = true
+	if args := argsOf(t, &Vercel{}, unsafe); contains(args, "--full-permission") {
+		t.Errorf("vercel should carry no extra full-permission args: %v", args)
+	}
+	if _, err := Get("vercel"); err != nil {
+		t.Errorf("vercel should be registered: %v", err)
+	}
+}
