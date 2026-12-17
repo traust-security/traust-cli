@@ -9,6 +9,8 @@ import (
 	"charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/traust-security/traust-cli/internal/harness"
+
 	"github.com/traust-security/traust-cli/internal/views"
 )
 
@@ -176,4 +178,25 @@ func TestReportTableRebuildsOnResize(t *testing.T) {
 	if m2.table.Cursor() != 0 {
 		t.Errorf("cursor = %d after rebuild", m2.table.Cursor())
 	}
+}
+
+// TestMonitorUsageHeader guards the header's token counts: an event that
+// reports no usage (a trailing claude result) leaves them, and otherwise the
+// latest reported pair shows, also when it is lower (pi and opencode report
+// per turn or step).
+func TestMonitorUsageHeader(t *testing.T) {
+	m := newMonitor(MonitorHeader{Skill: "s", Harness: "claude"}, nil, 80, 30)
+	check := func(in, out int64, cost float64) {
+		t.Helper()
+		if m.tokensIn != in || m.tokensOut != out || m.cost != cost {
+			t.Errorf("header usage = in %d out %d cost %v, want %d, %d, %v",
+				m.tokensIn, m.tokensOut, m.cost, in, out, cost)
+		}
+	}
+	m.applyEvent(harness.Event{Kind: harness.EventResult, TokensIn: 10, TokensOut: 447, CostUSD: 0.5})
+	check(10, 447, 0.5)
+	m.applyEvent(harness.Event{Kind: harness.EventResult})
+	check(10, 447, 0.5)
+	m.applyEvent(harness.Event{Kind: harness.EventResult, TokensIn: 5, TokensOut: 20})
+	check(5, 20, 0.5)
 }

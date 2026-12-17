@@ -73,14 +73,16 @@ type journalEntry struct {
 // Event mirrors harness.Event for the journal; kept as a local type so the
 // journal schema is stable against harness package refactors.
 type Event struct {
-	Kind      string  `json:"kind"`
-	Text      string  `json:"text,omitempty"`
-	Tool      string  `json:"tool,omitempty"`
-	TokensIn  int64   `json:"tokens_in,omitempty"`
-	TokensOut int64   `json:"tokens_out,omitempty"`
-	CostUSD   float64 `json:"cost_usd,omitempty"`
-	IsError   bool    `json:"is_error,omitempty"`
-	Key       string  `json:"key,omitempty"`
+	Kind                string  `json:"kind"`
+	Text                string  `json:"text,omitempty"`
+	Tool                string  `json:"tool,omitempty"`
+	TokensIn            int64   `json:"tokens_in,omitempty"`
+	TokensOut           int64   `json:"tokens_out,omitempty"`
+	CacheReadTokens     int64   `json:"cache_read_tokens,omitempty"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens,omitempty"`
+	CostUSD             float64 `json:"cost_usd,omitempty"`
+	IsError             bool    `json:"is_error,omitempty"`
+	Key                 string  `json:"key,omitempty"`
 }
 
 // Raw records one harness output line verbatim.
@@ -89,11 +91,8 @@ func (j *Journal) Raw(line string) {
 }
 
 // Event records one normalized event.
-func (j *Journal) Event(kind, text, tool string, tokensIn, tokensOut int64, cost float64, isError bool, key string) {
-	j.write(journalEntry{
-		TS: nowRFC(), Kind: "event",
-		Event: &Event{Kind: kind, Text: text, Tool: tool, TokensIn: tokensIn, TokensOut: tokensOut, CostUSD: cost, IsError: isError, Key: key},
-	})
+func (j *Journal) Event(ev Event) {
+	j.write(journalEntry{TS: nowRFC(), Kind: "event", Event: &ev})
 }
 
 // WriteResult records the run outcome.

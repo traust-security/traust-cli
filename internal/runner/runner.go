@@ -77,11 +77,14 @@ type Options struct {
 	RunID string
 }
 
-// Usage is the accumulated token usage of a run.
+// Usage is the accumulated token usage of a run. TokensIn is the uncached
+// part of the prompts; cache reads and writes are counted separately.
 type Usage struct {
-	TokensIn  int64   `json:"tokens_in"`
-	TokensOut int64   `json:"tokens_out"`
-	CostUSD   float64 `json:"cost_usd,omitempty"`
+	TokensIn            int64   `json:"tokens_in"`
+	TokensOut           int64   `json:"tokens_out"`
+	CacheReadTokens     int64   `json:"cache_read_tokens,omitempty"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens,omitempty"`
+	CostUSD             float64 `json:"cost_usd,omitempty"`
 }
 
 // RunResult is the complete outcome of one run.
@@ -232,7 +235,12 @@ func Run(ctx context.Context, opts Options, sink Sink) (*RunResult, error) {
 		if ev.Kind == "" {
 			return // recognized-but-ignored protocol bookkeeping
 		}
-		journal.Event(string(ev.Kind), ev.Text, ev.Tool, ev.TokensIn, ev.TokensOut, ev.CostUSD, ev.IsError, ev.Key)
+		journal.Event(Event{
+			Kind: string(ev.Kind), Text: ev.Text, Tool: ev.Tool,
+			TokensIn: ev.TokensIn, TokensOut: ev.TokensOut,
+			CacheReadTokens: ev.CacheReadTokens, CacheCreationTokens: ev.CacheCreationTokens,
+			CostUSD: ev.CostUSD, IsError: ev.IsError, Key: ev.Key,
+		})
 		sink.Event(ev)
 		applyEvent(res, ev)
 		if ev.Kind == harness.EventNeedsInput {
@@ -457,6 +465,12 @@ func applyEvent(res *RunResult, ev harness.Event) {
 	}
 	if ev.TokensOut > res.Usage.TokensOut {
 		res.Usage.TokensOut = ev.TokensOut
+	}
+	if ev.CacheReadTokens > res.Usage.CacheReadTokens {
+		res.Usage.CacheReadTokens = ev.CacheReadTokens
+	}
+	if ev.CacheCreationTokens > res.Usage.CacheCreationTokens {
+		res.Usage.CacheCreationTokens = ev.CacheCreationTokens
 	}
 	if ev.CostUSD > res.Usage.CostUSD {
 		res.Usage.CostUSD = ev.CostUSD
