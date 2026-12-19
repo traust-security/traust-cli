@@ -149,18 +149,48 @@ func (c *Client) GetInventory(ctx context.Context, id string) (*InventoryItem, e
 	return decodeJSON[InventoryItem](body, status, "inventory item")
 }
 
-// Finding is the subset of SCI's finding the CLI renders. Severity is the
-// report's severity; disposition carries the triage verdict when one
-// exists.
+// Finding is the subset of SCI's finding the CLI renders; disposition
+// carries the triage verdict when one exists.
+//
+// The severity is core's effective severity and its basis, never SCI's
+// `severity` field: on a core-backed SCI that field is the occurrence's
+// scanner-reported word, not the severity core settled on (CVSS plan
+// step 8, D21). The CLI does not decode `severity` at all, so neither the
+// table nor --json can show it, and it never computes or re-rates one.
 type Finding struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Severity    string `json:"severity"`
-	Description string `json:"description,omitempty"`
-	Disposition *struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// EffectiveSeverity is core's effective severity; nil when core states
+	// none (the table reads it as unrated).
+	EffectiveSeverity *string `json:"effective_severity"`
+	// CvssSeverity is core's answer to "why this severity"; nil when the
+	// serving SCI or core does not send the block.
+	CvssSeverity *CvssSeverity `json:"cvss_severity,omitempty"`
+	Description  string        `json:"description,omitempty"`
+	Disposition  *struct {
 		Validity   string `json:"validity"`
 		Resolution string `json:"resolution"`
 	} `json:"disposition,omitempty"`
+}
+
+// CvssSeverity is the subset of SCI's `cvss_severity` block the CLI shows:
+// which source won the effective severity (computed, scanner, judgement,
+// authority, environmental, corrected_base or unrated), the score the
+// finding counts at, and who stated it.
+type CvssSeverity struct {
+	Basis    string             `json:"basis"`
+	Score    *string            `json:"score"`
+	Source   *string            `json:"source"`
+	Selected *CvssSelectedScore `json:"selected,omitempty"`
+}
+
+// CvssSelectedScore is the selected authority statement; a vendor's
+// statement names its publisher.
+type CvssSelectedScore struct {
+	Source    string `json:"source"`
+	Publisher *struct {
+		Name string `json:"name"`
+	} `json:"publisher,omitempty"`
 }
 
 // FindingsList is the envelope of GET /api/v1/inventory/{id}/findings.

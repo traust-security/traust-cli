@@ -272,16 +272,53 @@ func renderInventoryTable(out io.Writer, list *sci.InventoryList) {
 
 func renderFindingsTable(out io.Writer, list *sci.FindingsList) {
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSEVERITY\tVALIDITY\tTITLE")
+	fmt.Fprintln(w, "ID\tSEVERITY\tBASIS\tVALIDITY\tTITLE")
 	for _, finding := range list.Findings {
 		validity := ""
 		if finding.Disposition != nil {
 			validity = finding.Disposition.Validity
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", shortID(finding.ID), finding.Severity, validity, finding.Title)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", shortID(finding.ID), findingSeverity(finding), findingSeverityBasis(finding), validity, finding.Title)
 	}
 	_ = w.Flush()
 	fmt.Fprintf(out, "%d finding(s)\n", list.Total)
+}
+
+// findingSeverity is core's effective severity as served; absent reads
+// unrated. Never the scanner's word, never computed here.
+func findingSeverity(finding sci.Finding) string {
+	if finding.EffectiveSeverity == nil || *finding.EffectiveSeverity == "" {
+		return "unrated"
+	}
+	return *finding.EffectiveSeverity
+}
+
+// findingSeverityBasis is core's basis in a narrow form: the basis, the
+// score the finding counts at, and who stated it (a vendor's publisher
+// name, else the selected source), e.g. `authority 7.5 · nist`. Only what
+// core stated is shown; `-` when it sent no basis.
+func findingSeverityBasis(finding sci.Finding) string {
+	cvss := finding.CvssSeverity
+	if cvss == nil || cvss.Basis == "" {
+		return "-"
+	}
+	basis := cvss.Basis
+	if cvss.Score != nil && *cvss.Score != "" {
+		basis += " " + *cvss.Score
+	}
+	who := ""
+	switch {
+	case cvss.Selected != nil && cvss.Selected.Publisher != nil && cvss.Selected.Publisher.Name != "":
+		who = cvss.Selected.Publisher.Name
+	case cvss.Selected != nil && cvss.Selected.Source != "":
+		who = cvss.Selected.Source
+	case cvss.Source != nil:
+		who = *cvss.Source
+	}
+	if who != "" && who != cvss.Basis {
+		basis += " · " + who
+	}
+	return basis
 }
 
 func shortID(id string) string {

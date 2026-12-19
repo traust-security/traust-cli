@@ -98,7 +98,7 @@ func newFakeSCI(t *testing.T) *fakeSCI {
 	t.Helper()
 	s := &fakeSCI{
 		inventoryBody: `{"items":[{"id":"11111111-1111-1111-1111-111111111111","repo_url":"https://github.com/acme/widgets","source":"collector-github","status":"active","last_seen_at":"2026-12-01T00:00:00Z"}],"total":1}`,
-		findingsBody:  `{"findings":[{"id":"R-1","title":"SQL injection","severity":"critical","disposition":{"validity":"valid","resolution":"confirmed"}}],"total":1,"onboarded":true}`,
+		findingsBody:  `{"findings":[{"id":"R-1","title":"SQL injection","severity":"low","effective_severity":"critical","cvss_severity":{"basis":"authority","score":"9.8","source":"nist"},"disposition":{"validity":"valid","resolution":"confirmed"}}],"total":1,"onboarded":true}`,
 		profileBody:   `{"authenticated":true,"user":{"sub":"alice","email":"alice@example.com","name":"Alice"}}`,
 	}
 	mux := http.NewServeMux()
@@ -438,8 +438,11 @@ func TestClientListsFindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if findings.Total != 1 || findings.Findings[0].Severity != "critical" {
+	if findings.Total != 1 || findings.Findings[0].EffectiveSeverity == nil || *findings.Findings[0].EffectiveSeverity != "critical" {
 		t.Fatalf("findings = %+v", findings)
+	}
+	if cvss := findings.Findings[0].CvssSeverity; cvss == nil || cvss.Basis != "authority" || cvss.Score == nil || *cvss.Score != "9.8" {
+		t.Fatalf("cvss_severity = %+v", findings.Findings[0].CvssSeverity)
 	}
 	if findings.Findings[0].Disposition == nil || findings.Findings[0].Disposition.Validity != "valid" {
 		t.Fatalf("disposition = %+v", findings.Findings[0].Disposition)
