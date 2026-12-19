@@ -22,7 +22,7 @@
 # The static Go binary, identical to Containerfile's build stage: CGO off,
 # -buildvcs=false (no .git in the build context), version stamped from
 # version.args via the Konflux build-args-file param.
-FROM registry.access.redhat.com/ubi9/go-toolset:1.27.3-1795320499@sha256:23c7cb17e9c53a65f9ab01f2edf1a4e07c9a9dc2258ed63d69e06925e7cea381 AS build
+FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1797545153@sha256:52315e9945ed5fb419d5f6325303373c4141277634a2791082fe4af52b437293 AS build
 
 USER 0
 
@@ -44,7 +44,7 @@ RUN go build -buildvcs=false -trimpath \
 # image can never drift from bootstrap.Init. This stage carries the build
 # toolchain (golang for govulncheck's `go install`, python3.11+pip for
 # pip-audit) and every download cache — none of which reach the final image.
-FROM registry.access.redhat.com/ubi9/ubi:9.9-1795197514@sha256:6636b79fba9e5044360366f189333c30b5ce528efd92c40c68b074592b971fcd AS assemble
+FROM registry.access.redhat.com/ubi9/ubi:9.9-1797496107@sha256:35c93b76060e80aa3c44d2581b35e8d8bc1273e49af5fcb26de3ddf0c8d2c61c AS assemble
 
 # TRAUST_REF pins the traust checkout; "latest" floats to the newest stable tag.
 # SKIP_GRYPE_DB=1 drops the ~3 GB grype vulnerability DB (grype re-fetches it at
@@ -104,8 +104,8 @@ RUN curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${OSV_S
 # OSV, so dependency pre-scans need no OSV API. osv-scanner only downloads the
 # ecosystems it sees, so we scan a stub with one lockfile per major ecosystem
 # (docs/setup.md "Air-gapped OSV scanning"). The databases land in
-# OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY (inside the workspace) and `feeds.yaml`
-# is flipped to access: air-gapped so the engine runs osv-scanner --offline.
+# OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY (inside the workspace) and `traust.yaml`
+# (or legacy `feeds.yaml`) is flipped to air-gapped so osv-scanner runs offline.
 RUN <<'SCRIPT'
 set -eu
 stub=/tmp/osv-stub
@@ -129,10 +129,19 @@ for eco in Go Maven NuGet Packagist PyPI RubyGems crates.io npm; do
     test -s "$db" || { echo "osv offline DB missing or empty for ${eco} (${db})" >&2; exit 1; }
 done
 # Flip the osv source to air-gapped so the engine runs osv-scanner --offline
-# against the baked DB instead of the OSV API.
-sed -i '/^  osv:/a\    access: air-gapped' /opt/traust/.traust/config/feeds.yaml
-grep -q 'access: air-gapped' /opt/traust/.traust/config/feeds.yaml \
-    || { echo "failed to set osv access: air-gapped in feeds.yaml" >&2; exit 1; }
+# against the baked DB instead of the OSV API. traust v0.44+ consolidates
+# config into traust.yaml (feeds.osv_access); <=v0.43 uses feeds.yaml.
+if [ -f /opt/traust/.traust/config/traust.yaml ]; then
+    sed -i -E 's/^([[:space:]]*osv_access:[[:space:]]*)api([[:space:]]|#|$)/\1air-gapped\2/' \
+        /opt/traust/.traust/config/traust.yaml
+    grep -Eq '^[[:space:]]*osv_access:[[:space:]]*air-gapped([[:space:]]|#|$)' \
+        /opt/traust/.traust/config/traust.yaml \
+        || { echo "failed to set feeds.osv_access: air-gapped in traust.yaml" >&2; exit 1; }
+else
+    sed -i '/^  osv:/a\    access: air-gapped' /opt/traust/.traust/config/feeds.yaml
+    grep -q 'access: air-gapped' /opt/traust/.traust/config/feeds.yaml \
+        || { echo "failed to set osv access: air-gapped in feeds.yaml" >&2; exit 1; }
+fi
 rm -rf "$stub"
 SCRIPT
 
@@ -153,7 +162,7 @@ RUN rm -rf /opt/traust/.cache/go-build /opt/traust/.cache/uv /opt/traust/go /opt
 # scan time), python3.11 (pip-audit), the nodejs module (claude requires
 # node >=22; nodejs:22 left the UBI tree, so this tracks the available stream),
 # the pip-audit/harness binaries, and one copy of the workspace.
-FROM registry.access.redhat.com/ubi9/ubi:9.9-1795197514@sha256:6636b79fba9e5044360366f189333c30b5ce528efd92c40c68b074592b971fcd AS full
+FROM registry.access.redhat.com/ubi9/ubi:9.9-1797496107@sha256:35c93b76060e80aa3c44d2581b35e8d8bc1273e49af5fcb26de3ddf0c8d2c61c AS full
 
 ARG CLI_VERSION=0.0.0
 ARG PIP_AUDIT_VERSION=2.10.1

@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: stable
+          go-version-file: go.mod
       - name: Vet
         run: go vet ./...
       - name: Test
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: stable
+          go-version-file: go.mod
       - name: Check the standalone profile against the traust harness tree
         run: |
           git clone --depth 1 https://github.com/traust-security/traust.git /tmp/traust

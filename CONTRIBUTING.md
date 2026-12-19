@@ -20,7 +20,10 @@ Thanks for contributing!
 
 ## Workflow
 
-1. Fork, branch, commit. `make check` (build + vet + test) must pass.
+1. Fork, branch, commit. Sign every commit in your pull request and check that
+   GitHub shows each one as **Verified**. GitHub supports SSH, GPG, and S/MIME
+   signatures. See [GitHub's commit signature verification guide](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification).
+   `make check` (build + vet + test) must pass.
 2. Tests that touch the run pipeline use the fake harness binaries in
    `testdata/fake-harnesses/` — no API keys, no network.
 3. Golden argv tests (`internal/harness/adapters_test.go`) pin every adapter's
