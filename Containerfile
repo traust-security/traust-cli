@@ -4,7 +4,7 @@
 #
 # The builder and module use the same Go patch; GOTOOLCHAIN=local prevents
 # implicit toolchain downloads during the hermetic build.
-FROM registry.access.redhat.com/hi/go:1.26.12-builder@sha256:803f0f2ff956c18a68e212d87b00016466c3685c266ecd72646f88b2f180fb88 AS build
+FROM registry.access.redhat.com/hi/go:1.26.12-builder@sha256:a52ca68d6ff33238bf9bce39ca48c20d9f1dbdfde442a62731dac0d1a891ee6f AS build
 
 USER 0
 
