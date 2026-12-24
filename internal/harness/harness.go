@@ -44,8 +44,12 @@ type Event struct {
 	Tool      string    `json:"tool,omitempty"`
 	TokensIn  int64     `json:"tokens_in,omitempty"`
 	TokensOut int64     `json:"tokens_out,omitempty"`
-	CostUSD   float64   `json:"cost_usd,omitempty"`
-	IsError   bool      `json:"is_error,omitempty"`
+	// Prompt tokens read from and written to the provider's prompt cache,
+	// which TokensIn does not include (Anthropic usage semantics).
+	CacheReadTokens     int64   `json:"cache_read_tokens,omitempty"`
+	CacheCreationTokens int64   `json:"cache_creation_tokens,omitempty"`
+	CostUSD             float64 `json:"cost_usd,omitempty"`
+	IsError             bool    `json:"is_error,omitempty"`
 	// Key, when set, identifies a streaming part whose content is
 	// REPLACED as it grows (crush streams message parts incrementally):
 	// renderers update the line registered under the key in place instead

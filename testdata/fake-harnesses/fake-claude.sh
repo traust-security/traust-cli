@@ -39,7 +39,9 @@ fi
 
 printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"starting audit"}]}}'
 printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]}}'
-printf '%s\n' '{"type":"result","subtype":"success","result":"stage complete","usage":{"input_tokens":100,"output_tokens":50},"total_cost_usd":0.42}'
+# usage is the main session only; modelUsage is the whole session, a Task
+# subagent included, as Claude Code reports them.
+printf '%s\n' '{"type":"result","subtype":"success","result":"stage complete","usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200},"modelUsage":{"floor-model-x":{"inputTokens":120,"outputTokens":70,"cacheReadInputTokens":1500,"cacheCreationInputTokens":300}},"total_cost_usd":0.42}'
 
 if printf '%s' "$PROMPT" | grep -q 'harness skill "triage"'; then
   printf '{"findings": [], "triage_completed": "2026-10-21"}' > fixture-triage.json

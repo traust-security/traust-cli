@@ -211,10 +211,12 @@ func (m *monitorModel) applyEvent(ev harness.Event) {
 		}
 		m.upsertLine(ev.Key, strings.TrimRight(b.String(), "\n"))
 	case harness.EventUsage:
-		m.tokensIn, m.tokensOut = ev.TokensIn, ev.TokensOut
+		m.setUsage(ev)
 	case harness.EventResult:
-		m.tokensIn, m.tokensOut = ev.TokensIn, ev.TokensOut
-		m.cost = ev.CostUSD
+		m.setUsage(ev)
+		if ev.CostUSD > 0 {
+			m.cost = ev.CostUSD
+		}
 		if ev.Text != "" {
 			m.pushLine(m.styles.OK.Render("✓ " + ev.Text))
 		}
@@ -229,6 +231,17 @@ func (m *monitorModel) applyEvent(ev harness.Event) {
 		}
 		m.pushLine(m.styles.Err.Render("✗ needs input that a headless run cannot provide: " + what))
 	}
+}
+
+// setUsage shows the latest token counts an event reported. An event that
+// reports none (a trailing claude result with zero usage) leaves the header
+// as it was instead of resetting it. The latest pair, not a running
+// maximum: pi and opencode report usage per turn or step, not cumulatively.
+func (m *monitorModel) setUsage(ev harness.Event) {
+	if ev.TokensIn == 0 && ev.TokensOut == 0 {
+		return
+	}
+	m.tokensIn, m.tokensOut = ev.TokensIn, ev.TokensOut
 }
 
 // pushLine appends one or more lines (a multi-line string splits).
