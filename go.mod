@@ -5,10 +5,10 @@ go 1.26.12
 require (
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.4.2
-	charm.land/glamour/v2 v2.2.0
+	charm.land/glamour/v2 v2.3.0
 	charm.land/huh/v2 v2.0.3
 	charm.land/lipgloss/v2 v2.1.2
-	github.com/charmbracelet/x/ansi v0.12.3
+	github.com/charmbracelet/x/ansi v0.12.4
 	github.com/spf13/cobra v1.10.2
 	github.com/traust-security/traust-sdk/go v0.22.1-0.20261216201155-f0b970dd95bd
 	golang.org/x/term v0.49.0
