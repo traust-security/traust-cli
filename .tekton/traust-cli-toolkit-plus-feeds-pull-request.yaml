@@ -10,7 +10,7 @@ metadata:
     pipelinesascode.tekton.dev/max-keep-runs: "3"
     pipelinesascode.tekton.dev/on-cel-expression: event == "pull_request" && target_branch == "main"
   labels:
-    appstudio.openshift.io/application: traust
+    appstudio.openshift.io/application: traust-cli
     appstudio.openshift.io/component: traust-cli-toolkit-plus-feeds
     pipelines.appstudio.openshift.io/type: build
   name: traust-cli-toolkit-plus-feeds-on-pull-request
