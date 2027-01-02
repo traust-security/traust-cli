@@ -7,6 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/traust-security/traust-cli/internal/harness"
+	"github.com/traust-security/traust-cli/internal/runner"
 )
 
 func TestWrapBlockStripsIndentationAndWraps(t *testing.T) {
@@ -80,5 +81,32 @@ func TestPlainSinkWritesToProvidedWriter(t *testing.T) {
 	sink.Raw("   ")
 	if buf.Len() != 0 {
 		t.Errorf("Raw should suppress blank lines, got: %q", buf.String())
+	}
+}
+
+func TestTokenSummary(t *testing.T) {
+	cases := []struct {
+		usage runner.Usage
+		want  string
+	}{
+		{runner.Usage{}, ""},
+		{runner.Usage{TokensIn: 10, TokensOut: 5}, "in 10 · out 5"},
+		{runner.Usage{TokensIn: 10, TokensOut: 5, CacheReadTokens: 100, CacheCreationTokens: 20},
+			"in 10 · out 5 · cache read 100 · cache write 20"},
+		// Cache tokens alone still make a tokens line.
+		{runner.Usage{CacheReadTokens: 100}, "in 0 · out 0 · cache read 100 · cache write 0"},
+	}
+	for _, tc := range cases {
+		if got := tokenSummary(tc.usage); got != tc.want {
+			t.Errorf("tokenSummary(%+v) = %q, want %q", tc.usage, got, tc.want)
+		}
+	}
+}
+
+func TestAttachReplaysCacheTokens(t *testing.T) {
+	ev := harnessEvent(runner.Event{Kind: "result", TokensIn: 1, TokensOut: 2,
+		CacheReadTokens: 3, CacheCreationTokens: 4})
+	if ev.CacheReadTokens != 3 || ev.CacheCreationTokens != 4 {
+		t.Errorf("replayed event = %+v", ev)
 	}
 }

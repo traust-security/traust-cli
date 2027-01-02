@@ -201,14 +201,16 @@ func journalLineToItem(line string) (tui.MonitorItem, bool) {
 // (identical fields, different types for the kind).
 func harnessEvent(e runner.Event) harness.Event {
 	return harness.Event{
-		Kind:      harness.EventKind(e.Kind),
-		Text:      e.Text,
-		Tool:      e.Tool,
-		TokensIn:  e.TokensIn,
-		TokensOut: e.TokensOut,
-		CostUSD:   e.CostUSD,
-		IsError:   e.IsError,
-		Key:       e.Key,
+		Kind:                harness.EventKind(e.Kind),
+		Text:                e.Text,
+		Tool:                e.Tool,
+		TokensIn:            e.TokensIn,
+		TokensOut:           e.TokensOut,
+		CacheReadTokens:     e.CacheReadTokens,
+		CacheCreationTokens: e.CacheCreationTokens,
+		CostUSD:             e.CostUSD,
+		IsError:             e.IsError,
+		Key:                 e.Key,
 	}
 }
 

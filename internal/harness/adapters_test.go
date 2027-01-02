@@ -198,6 +198,46 @@ func TestClaudeParseEvent(t *testing.T) {
 	}
 }
 
+func TestClaudeResultUsage(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want Event
+	}{
+		{
+			name: "modelUsage covers the whole session, summed across models",
+			line: `{"type":"result","usage":{"input_tokens":4,"output_tokens":299,"cache_read_input_tokens":45020,"cache_creation_input_tokens":26754},` +
+				`"modelUsage":{"claude-haiku":{"inputTokens":6,"outputTokens":467,"cacheReadInputTokens":45020,"cacheCreationInputTokens":55531},` +
+				`"claude-sonnet":{"inputTokens":10,"outputTokens":20,"cacheReadInputTokens":30,"cacheCreationInputTokens":40}}}`,
+			want: Event{TokensIn: 16, TokensOut: 487, CacheReadTokens: 45050, CacheCreationTokens: 55571},
+		},
+		{
+			name: "usage, cache included, when there is no modelUsage",
+			line: `{"type":"result","usage":{"input_tokens":4,"output_tokens":299,"cache_read_input_tokens":45020,"cache_creation_input_tokens":26754}}`,
+			want: Event{TokensIn: 4, TokensOut: 299, CacheReadTokens: 45020, CacheCreationTokens: 26754},
+		},
+		{
+			name: "no usage at all",
+			line: `{"type":"result","result":"done"}`,
+			want: Event{},
+		},
+	}
+	c := &Claude{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev, ok := c.ParseEvent([]byte(tc.line))
+			if !ok || ev.Kind != EventResult {
+				t.Fatalf("event = %+v, %v", ev, ok)
+			}
+			if ev.TokensIn != tc.want.TokensIn || ev.TokensOut != tc.want.TokensOut ||
+				ev.CacheReadTokens != tc.want.CacheReadTokens || ev.CacheCreationTokens != tc.want.CacheCreationTokens {
+				t.Errorf("usage = in %d out %d cache read %d cache write %d, want %+v",
+					ev.TokensIn, ev.TokensOut, ev.CacheReadTokens, ev.CacheCreationTokens, tc.want)
+			}
+		})
+	}
+}
+
 func TestCodexParseEvent(t *testing.T) {
 	c := &Codex{}
 	ev, ok := c.ParseEvent([]byte(`{"type":"item.completed","item":{"type":"agent_message","text":"hi"}}`))

@@ -141,8 +141,33 @@ func TestRunPipelineClaudeFake(t *testing.T) {
 	if res.Model != "floor-model-x" {
 		t.Errorf("model = %q, want the registry floor resolution", res.Model)
 	}
-	if res.Usage.TokensIn != 100 || res.Usage.TokensOut != 50 || res.Usage.CostUSD != 0.42 {
-		t.Errorf("usage = %+v", res.Usage)
+	// The whole session (modelUsage), not just the main one (usage).
+	want := Usage{TokensIn: 120, TokensOut: 70, CacheReadTokens: 1500, CacheCreationTokens: 300, CostUSD: 0.42}
+	if res.Usage != want {
+		t.Errorf("usage = %+v, want %+v", res.Usage, want)
+	}
+	written, err := os.ReadFile(filepath.Join(res.Dir, "result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(written), `"cache_read_tokens": 1500`) ||
+		!strings.Contains(string(written), `"cache_creation_tokens": 300`) {
+		t.Errorf("result.json usage = %s", written)
+	}
+	// The result line parses, so the journal keeps it as an event, not raw:
+	// the event record must carry the cache counts too.
+	stream, err := os.ReadFile(filepath.Join(res.Dir, "stream.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var journaled *Event
+	for _, line := range strings.Split(strings.TrimSpace(string(stream)), "\n") {
+		if entry, err := ParseEntry([]byte(line)); err == nil && entry.Event != nil && entry.Event.Kind == "result" {
+			journaled = entry.Event
+		}
+	}
+	if journaled == nil || journaled.CacheReadTokens != 1500 || journaled.CacheCreationTokens != 300 {
+		t.Errorf("journaled result event = %+v", journaled)
 	}
 	if res.ResultText != "stage complete" {
 		t.Errorf("result text = %q", res.ResultText)
@@ -164,7 +189,7 @@ func TestRunPipelineClaudeFake(t *testing.T) {
 		t.Fatalf("spend rows = %+v", client.spendRows)
 	}
 	row := client.spendRows[0]
-	if row.Skill != "secure-code-audit" || row.Model != "floor-model-x" || row.TokensOut != 50 || row.Repo != "repo" {
+	if row.Skill != "secure-code-audit" || row.Model != "floor-model-x" || row.TokensOut != 70 || row.Repo != "repo" {
 		t.Errorf("spend row = %+v", row)
 	}
 	if !sink.done {
@@ -243,7 +268,7 @@ func TestRunNeedsInputExitsTwo(t *testing.T) {
 func TestRunBudgetRefuseExitsThree(t *testing.T) {
 	t.Setenv("TRAUST_CLI_CLAUDE_BIN", fakeHarnessPath(t, "fake-claude.sh"))
 	state := testState(t)
-	// Cap of 10 output tokens; the fake harness reports 50.
+	// Cap of 10 output tokens; the fake harness reports 70.
 	policy := "budget_policy:\n  enforcement: enforced\n  per_run_defaults:\n    default: 10\n"
 	if err := os.WriteFile(filepath.Join(state.ConfigHome, "budget-policy.yaml"), []byte(policy), 0o644); err != nil {
 		t.Fatal(err)
@@ -548,5 +573,28 @@ func TestPreflightNoRole(t *testing.T) {
 	pf := ResolveModel(context.Background(), &fakeAPI{}, skill, "")
 	if pf.Model != "" || pf.Warning == "" {
 		t.Errorf("preflight = %+v", pf)
+	}
+}
+
+// Claude Code 2.1.346 with a background subagent: three result messages,
+// usage per turn (the last one zero), modelUsage cumulative. The run keeps
+// the session total, not the last turn.
+func TestApplyEventKeepsClaudeSessionTotalAcrossResults(t *testing.T) {
+	lines := []string{
+		`{"type":"result","result":"still running","usage":{"input_tokens":4,"output_tokens":388},"modelUsage":{"m":{"inputTokens":6,"outputTokens":443,"cacheReadInputTokens":41381,"cacheCreationInputTokens":53623}}}`,
+		`{"type":"result","result":"pong","usage":{"input_tokens":4,"output_tokens":4},"modelUsage":{"m":{"inputTokens":10,"outputTokens":447,"cacheReadInputTokens":77443,"cacheCreationInputTokens":54265}}}`,
+		`{"type":"result","result":"","usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{"m":{"inputTokens":10,"outputTokens":447,"cacheReadInputTokens":77443,"cacheCreationInputTokens":54265}}}`,
+	}
+	res, c := &RunResult{}, &harness.Claude{}
+	for _, line := range lines {
+		ev, ok := c.ParseEvent([]byte(line))
+		if !ok {
+			t.Fatalf("unparsed: %s", line)
+		}
+		applyEvent(res, ev)
+	}
+	want := Usage{TokensIn: 10, TokensOut: 447, CacheReadTokens: 77443, CacheCreationTokens: 54265}
+	if res.Usage != want || res.ResultText != "pong" {
+		t.Errorf("usage = %+v, result = %q; want %+v, \"pong\"", res.Usage, res.ResultText, want)
 	}
 }

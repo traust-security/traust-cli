@@ -35,6 +35,14 @@ Initial implementation.
 
 ### Fixes from first field use
 
+- claude runs report the whole session's tokens: usage is read from the
+  result's `modelUsage` (cumulative, every model, Task subagents included)
+  instead of `usage` (no subagents, and in Claude Code 2.1.346 only the
+  turn since the previous result), and prompt-cache reads and writes are
+  kept as `cache_read_tokens` and `cache_creation_tokens` in `result.json`
+  beside `tokens_in` (the uncached part) and `tokens_out`. A Claude Code
+  without `modelUsage` falls back to `usage`, cache fields included
+  (#89).
 - The toolkit image's `HOME` (`/opt/traust`) is owned by the runtime user
   (`1001:0`, group-writable) instead of root, and npm's build-time cache no
   longer creates a root-owned `/opt/traust/.npm` — tools writing per-user
