@@ -29,7 +29,7 @@ var rootCmd = &cobra.Command{
 
 The CLI delegates every deterministic operation to the traust engine CLI and
 adds the user experience: catalog, harness adapters (claude, codex, pi,
-opencode, crush, goose), model-floor pre-flight, budget bands and run
+opencode, crush, goose, vercel), model-floor pre-flight, budget bands and run
 journals.`,
 	Version:       version,
 	SilenceUsage:  true,

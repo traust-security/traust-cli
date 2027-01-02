@@ -146,7 +146,7 @@ type ModelChecker interface {
 
 // IDs returns the harness priority order.
 func IDs() []string {
-	return []string{"claude", "codex", "pi", "opencode", "crush", "goose"}
+	return []string{"claude", "codex", "pi", "opencode", "crush", "goose", "vercel"}
 }
 
 // ErrUnknownHarness is returned for unregistered ids.
@@ -168,6 +168,8 @@ func Get(id string) (Harness, error) {
 		return &Crush{}, nil
 	case "goose":
 		return &Goose{}, nil
+	case "vercel":
+		return &Vercel{}, nil
 	case "agy", "antigravity":
 		return nil, fmt.Errorf("antigravity (agy) has no headless execution path — the adapter is deferred pending a research spike (ACP/A2A); use claude, codex, pi, opencode, crush or goose")
 	default:
